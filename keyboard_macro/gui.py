@@ -31,8 +31,7 @@ class OrderedItems(QListWidget):
 
     def dropEvent(self, event):
         super().dropEvent(event)
-        if event.isAccepted():
-            self.reordered.emit()
+        self.reordered.emit()
 
 
 class MainWindow(QMainWindow):
@@ -46,6 +45,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self.target_kind = "macro"
         self.recorder = Recorder()
+        self.recording_macro = None
         self.player = Player(sender if sender is not None else WindowsSender())
         self.shortcut.connect(self._shortcut, Qt.ConnectionType.QueuedConnection)
         self.hook = KeyboardHook(self.recorder, self.shortcut.emit)
@@ -128,7 +128,8 @@ class MainWindow(QMainWindow):
         splitter = QSplitter()
         splitter.setChildrenCollapsible(False)
         self.macro_panel, left = self._panel("宏库")
-        self.macros = QListWidget()
+        self.macros = OrderedItems()
+        self.macros.reordered.connect(self._apply_macro_order)
         self.macros.currentItemChanged.connect(self._show_macro)
         self.macros.itemClicked.connect(lambda: self._choose_target("macro"))
         self.macros.itemDoubleClicked.connect(self.rename_macro)
@@ -281,6 +282,16 @@ class MainWindow(QMainWindow):
         self._mark_dirty()
         self._refresh_lists(macro_id=macro.id)
         self._choose_target("macro")
+
+    def _apply_macro_order(self):
+        by_id = {macro.id: macro for macro in self.project.macros}
+        macros = [by_id[self.macros.item(row).data(USER_ROLE)] for row in range(self.macros.count())]
+        if macros != self.project.macros:
+            self.project.macros[:] = macros
+            self.project.renumber_macros()
+            self._mark_dirty()
+            self._refresh_lists()
+            self._choose_target("macro")
 
     def rename_macro(self):
         macro = self.selected_macro()
@@ -515,6 +526,7 @@ class MainWindow(QMainWindow):
 
     def start_recording(self):
         if self._mode() == "idle":
+            self.recording_macro = self.selected_macro() or next(iter(self.project.macros), None)
             self.recorder.start()
             self.refresh_state()
 
@@ -528,12 +540,18 @@ class MainWindow(QMainWindow):
 
     def finish_recording(self):
         events = self.recorder.stop()
-        self.refresh_state()
+        macro, self.recording_macro = self.recording_macro, None
         if not events:
+            self.refresh_state()
             QMessageBox.information(self, "录制结束", "本次录制没有键盘指令。")
             return
-        default = f"录制宏 {len(self.project.macros) + 1}"
-        self._add_macro(Macro(self._name("保存录制", default) or default, events))
+        if macro is None:
+            self._add_macro(Macro("宏 1", events))
+        else:
+            macro.events.extend(events)
+            self._mark_dirty(macro)
+            self._refresh_lists(macro_id=macro.id)
+            self._choose_target("macro")
 
     def play_selected(self, hotkey=False):
         target = self.selected_macro() if self.target_kind == "macro" else self.selected_playlist()

@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
     QSpinBox, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget, QHeaderView,
@@ -146,6 +146,7 @@ class EventEditor(QWidget):
     def __init__(self):
         super().__init__()
         self.model = EventTable()
+        self.clipboard = []
         self.title = QLabel("指令编辑器")
         self.title.setProperty("heading", True)
         self.table = QTableView()
@@ -163,6 +164,11 @@ class EventEditor(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
+        for key, callback in ((QKeySequence.StandardKey.Copy, self.copy),
+                              (QKeySequence.StandardKey.Paste, self.paste)):
+            shortcut = QShortcut(QKeySequence(key), self.table)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(callback)
 
         self.delay_actions = [
             ("开启延迟", "enable", 1), ("关闭延迟", "disable", 1), ("统一设置", "set", 1),
@@ -172,7 +178,8 @@ class EventEditor(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self.title)
         layout.addLayout(self._buttons([
-            ("插入按键", self.insert), ("插入等待", self.insert_wait), ("复制", self.copy), ("删除", self.delete),
+            ("插入按键", self.insert), ("插入等待", self.insert_wait), ("就地复制", self.duplicate),
+            ("复制", self.copy), ("粘贴", self.paste), ("删除", self.delete),
             ("上移", lambda: self.move(-1)), ("下移", lambda: self.move(1)), ("全选", self.table.selectAll),
         ]))
         layout.addLayout(self._buttons([
@@ -212,22 +219,33 @@ class EventEditor(QWidget):
             self._insert_event(Event(None, "wait", delay))
 
     def _insert_event(self, event):
+        return self._insert_events([event])
+
+    def _insert_events(self, new_events):
         rows = self.rows()
         index = rows[-1] + 1 if rows else len(self.model.events)
         events = self.model.events[:]
-        events.insert(index, event)
+        events[index:index] = new_events
         self.model.replace_rows(events)
-        self.select_rows([index])
+        self.select_rows(range(index, index + len(new_events)))
         return index
 
+    def _copy_selected(self):
+        return [replace(self.model.events[row]) for row in self.rows()]
+
     def copy(self):
-        rows = self.rows()
-        if rows:
-            index = rows[-1] + 1
-            events = self.model.events[:]
-            events[index:index] = [replace(events[row]) for row in rows]
-            self.model.replace_rows(events)
-            self.select_rows(range(index, index + len(rows)))
+        events = self._copy_selected()
+        if events:
+            self.clipboard = events
+
+    def paste(self):
+        if self.clipboard:
+            self._insert_events(list(map(replace, self.clipboard)))
+
+    def duplicate(self):
+        events = self._copy_selected()
+        if events:
+            self._insert_events(events)
 
     def delete(self):
         rows = set(self.rows())
@@ -262,10 +280,15 @@ class EventEditor(QWidget):
         index = self.table.indexAt(point)
         if index.isValid() and index.row() not in self.rows():
             self.select_rows([index.row()])
-        if not self.rows():
+        has_selection = bool(self.rows())
+        if not has_selection and not self.clipboard:
             return
         menu = QMenu(self)
+        menu.addAction("复制", self.copy).setEnabled(has_selection)
+        menu.addAction("粘贴", self.paste).setEnabled(bool(self.clipboard))
+        menu.addSeparator()
         for label, op, sign in self.delay_actions:
             action = menu.addAction(label)
+            action.setEnabled(has_selection)
             action.triggered.connect(lambda checked=False, op=op, sign=sign: self.delay(op, sign))
         menu.exec(self.table.viewport().mapToGlobal(point))

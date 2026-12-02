@@ -53,6 +53,76 @@ class WindowTests(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_macro_list_reorder_updates_numbers_and_keeps_playlist_ids(self):
+        window = MainWindow(lambda *_: None, enable_hook=False)
+        self.addCleanup(window.deleteLater)
+        a, b, c = Macro("A"), Macro("B"), Macro("C")
+        for macro in (a, b, c):
+            window._add_macro(macro)
+        playlist = Playlist("顺序", [b.id, c.id, a.id])
+        window.project.playlists.append(playlist)
+        window._refresh_lists(playlist_id=playlist.id)
+        item = window.macros.takeItem(2)
+        window.macros.insertItem(0, item)
+        window.macros.setCurrentItem(item)
+        window.macros.reordered.emit()
+        self.assertEqual([(macro.name, macro.number) for macro in window.project.macros],
+                         [("C", 1), ("A", 2), ("B", 3)])
+        self.assertEqual(window.selected_macro().id, c.id)
+        self.assertEqual(playlist.macro_ids, [b.id, c.id, a.id])
+        self.assertEqual(window.items.item(0).text(), "#3  B")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "project.json"
+            self.assertTrue(window._save_to(path))
+            self.assertEqual([macro.id for macro in load_project(path).macros], [c.id, a.id, b.id])
+
+    def test_copy_and_paste_instructions_across_macros(self):
+        window = MainWindow(lambda *_: None, enable_hook=False)
+        self.addCleanup(window.deleteLater)
+        window.show()
+        source = Macro("源", [Event("A", "down", 12, False, True), Event("A", "up", 24)])
+        target = Macro("目标", [Event(None, "wait", 30), Event(None, "wait", 40)])
+        window._add_macro(source)
+        window._add_macro(target)
+        window.macros.setCurrentRow(0)
+        editor = window.editor
+        editor.table.setFocus()
+        self.app.processEvents()
+        editor.table.selectAll()
+        QTest.keySequence(editor.table, "Ctrl+C")
+        window.macros.setCurrentRow(1)
+        editor.select_rows([0])
+        QTest.keySequence(editor.table, "Ctrl+V")
+        self.assertEqual(target.events, [Event(None, "wait", 30), *source.events, Event(None, "wait", 40)])
+        self.assertEqual(editor.rows(), [1, 2])
+        target.events[1].delay_ms = 999
+        self.assertEqual(source.events[0].delay_ms, 12)
+
+    def test_recordings_append_to_selected_macro_or_create_first(self):
+        window = MainWindow(lambda *_: None, enable_hook=False)
+        self.addCleanup(window.deleteLater)
+        window.show()
+        window.start_recording()
+        for action in (True, False):
+            window.hook.accept("A", action)
+        with patch.object(window, "_name", return_value="Unexpected") as name:
+            window.finish_recording()
+            name.assert_not_called()
+        first = window.selected_macro()
+        other = Macro("其他")
+        window._add_macro(other)
+        window.macros.setCurrentRow(0)
+        window.start_recording()
+        for action in (True, False):
+            window.hook.accept("B", action)
+        with patch.object(window, "_name", return_value="Unexpected"):
+            window.finish_recording()
+        self.assertEqual(window.project.macros, [first, other])
+        self.assertEqual([event.key for event in first.events], ["A", "A", "B", "B"])
+        self.assertEqual(first.events[2].delay_ms, 0)
+        self.assertEqual(other.events, [])
+        self.assertEqual(window.editor.model.rowCount(), 4)
+
     def test_batch_delay_source_preserves_each_selected_rows_custom_value(self):
         window = MainWindow(lambda *_: None, enable_hook=False)
         self.addCleanup(window.deleteLater)
@@ -130,11 +200,11 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(window.deleteLater)
         toolbar = window.findChild(QToolBar)
         for key in "ABC":
+            window._add_macro(Macro(key))
             QTest.mouseClick(toolbar.widgetForAction(window.rec_start), Qt.MouseButton.LeftButton)
             window.hook.accept(key, True)
             window.hook.accept(key, False)
-            with patch.object(window, "_name", return_value=key):
-                QTest.mouseClick(toolbar.widgetForAction(window.rec_stop), Qt.MouseButton.LeftButton)
+            QTest.mouseClick(toolbar.widgetForAction(window.rec_stop), Qt.MouseButton.LeftButton)
         self.assertEqual([macro.name for macro in window.project.macros], ["A", "B", "C"])
 
         window.macros.setCurrentRow(0)
