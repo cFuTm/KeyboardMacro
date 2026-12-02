@@ -58,18 +58,17 @@ class Project:
 
     def __post_init__(self):
         if self.next_macro_number is None:
-            self.next_macro_number = max((macro.number or 0 for macro in self.macros), default=0) + 1
-            for macro in self.macros:
-                if macro.number is None:
-                    self._assign_number(macro)
+            self.renumber_macros()
 
-    def _assign_number(self, macro):
-        macro.number = self.next_macro_number
-        self.next_macro_number += 1
+    def renumber_macros(self):
+        for number, macro in enumerate(self.macros, 1):
+            macro.number = number
+        self.next_macro_number = len(self.macros) + 1
 
     def add_macro(self, macro):
-        self._assign_number(macro)
         self.macros.append(macro)
+        macro.number = len(self.macros)
+        self.next_macro_number = macro.number + 1
 
     def macros_in_range(self, text):
         match = re.fullmatch(r"\s*([0-9]{1,15})(?:\s*[-–—－]\s*([0-9]{1,15}))?\s*", text)
@@ -89,6 +88,7 @@ class Project:
 
     def remove_macro(self, macro_id):
         self.macros[:] = [macro for macro in self.macros if macro.id != macro_id]
+        self.renumber_macros()
         for playlist in self.playlists:
             playlist.macro_ids[:] = [item for item in playlist.macro_ids if item != macro_id]
 

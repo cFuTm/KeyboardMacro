@@ -81,6 +81,7 @@ def load_project(path):
                 raise ValueError("项目的下一个宏编号无效。")
             project = Project(macros, playlists, data["default_delays"], next_number)
         _validate(project)
+        project.renumber_macros()
         return project
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"项目文件无效：{error}") from error

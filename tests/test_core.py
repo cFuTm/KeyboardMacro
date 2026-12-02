@@ -120,11 +120,15 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(sent, [("A", "down"), ("A", "up")])
         self.assertEqual(player.status()[1].event_index, 3)
 
-    def test_macro_range_is_inclusive_and_numbers_survive_deletion(self):
-        project = Project([Macro("A"), Macro("B"), Macro("C")])
-        project.remove_macro(project.macros[1].id)
+    def test_macro_range_tracks_contiguous_numbers_after_deletion(self):
+        a, b, c = Macro("A"), Macro("B"), Macro("C")
+        playlist = Playlist("List", [c.id, b.id, a.id, c.id])
+        project = Project([a, b, c], [playlist])
+        project.remove_macro(b.id)
         project.add_macro(Macro("D"))
-        self.assertEqual([macro.number for macro in project.macros_in_range("2-4")], [3, 4])
+        self.assertEqual([(macro.number, macro.name) for macro in project.macros_in_range("2-3")],
+                         [(2, "C"), (3, "D")])
+        self.assertEqual(playlist.macro_ids, [c.id, a.id, c.id])
         with self.assertRaises(ValueError):
             project.macros_in_range("4-2")
         with TemporaryDirectory() as folder:
@@ -134,7 +138,22 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(loaded, project)
             loaded.remove_macro(loaded.macros[-1].id)
             loaded.add_macro(Macro("E"))
-            self.assertEqual(loaded.macros[-1].number, 5)
+            self.assertEqual(loaded.macros[-1].number, 3)
+
+    def test_load_v2_closes_number_gaps_and_preserves_playlist_ids(self):
+        a, b = Macro("A"), Macro("B")
+        playlist = Playlist("List", [b.id, a.id])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "project.json"
+            save_project(path, Project([a, b], [playlist]))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["macros"][1]["number"] = 5
+            data["next_macro_number"] = 9
+            path.write_text(json.dumps(data), encoding="utf-8")
+            loaded = load_project(path)
+            loaded.add_macro(Macro("C"))
+            self.assertEqual([macro.number for macro in loaded.macros], [1, 2, 3])
+            self.assertEqual(loaded.playlists[0].macro_ids, [b.id, a.id])
 
     def test_load_v1_keeps_recorded_delays_and_assigns_numbers(self):
         old_project = {
