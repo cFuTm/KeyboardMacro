@@ -167,6 +167,7 @@ class EventEditor(QWidget):
         self.delay_actions = [
             ("开启延迟", "enable", 1), ("关闭延迟", "disable", 1), ("统一设置", "set", 1),
             ("增加延迟", "adjust", 1), ("减少延迟", "adjust", -1),
+            ("使用默认延迟", "default", 1), ("使用自定义延迟", "custom", 1),
         ]
         layout = QVBoxLayout(self)
         layout.addWidget(self.title)

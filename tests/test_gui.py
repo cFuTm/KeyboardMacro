@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QListWidget, QPushButton, QSpinBox, QToolBar
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QListWidget, QMenu, QPushButton, QSpinBox, QToolBar
 
 from keyboard_macro.gui import MainWindow
 from keyboard_macro.models import Event, Macro, Playlist
@@ -52,6 +52,37 @@ class WindowTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_batch_delay_source_preserves_each_selected_rows_custom_value(self):
+        window = MainWindow(lambda *_: None, enable_hook=False)
+        self.addCleanup(window.deleteLater)
+        window.show()
+        project = window.project
+        project.default_delays.update(down=10, wait=100)
+        macro = Macro("混合指令", [
+            Event("A", "down", 42),
+            Event("A", "up", 61, use_default_delay=True),
+            Event(None, "wait", 123, delay_enabled=False),
+        ])
+        window._add_macro(macro)
+        editor = window.editor
+        editor.select_rows([0, 2])
+        buttons = {button.text(): button for button in editor.findChildren(QPushButton)}
+        QTest.mouseClick(buttons["使用默认延迟"], Qt.MouseButton.LeftButton)
+        self.assertEqual([event.use_default_delay for event in macro.events], [True, True, True])
+        self.assertEqual([editor.model.data(editor.model.index(row, 3)) for row in (0, 2)], [10, 100])
+        self.assertEqual(editor.rows(), [0, 2])
+
+        class SelectCustomMenu(QMenu):
+            def exec(self, _position):
+                next(action for action in self.actions() if action.text() == "使用自定义延迟").trigger()
+
+        with patch("keyboard_macro.event_editor.QMenu", SelectCustomMenu):
+            selected_cell = editor.table.visualRect(editor.model.index(2, 5)).center()
+            editor._menu(selected_cell)
+        self.assertEqual([event.use_default_delay for event in macro.events], [False, True, False])
+        self.assertEqual([event.delay_ms for event in macro.events], [42, 61, 123])
+        self.assertEqual([event.delay_enabled for event in macro.events], [True, True, False])
 
     def test_defaults_wait_and_number_range_through_editor(self):
         window = MainWindow(lambda *_: None, enable_hook=False)

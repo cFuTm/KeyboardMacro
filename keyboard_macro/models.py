@@ -118,6 +118,8 @@ def edit_delays(events, rows, operation, value=0, default_delays=None):
         event = events[index]
         if operation in ("enable", "disable"):
             event.delay_enabled = operation == "enable"
+        elif operation in ("default", "custom"):
+            event.use_default_delay = operation == "default"
         else:
             delay = effective_delay(event, default_delays) + value if operation == "adjust" else value
             event.delay_ms = min(MAX_DELAY, max(0, delay))
